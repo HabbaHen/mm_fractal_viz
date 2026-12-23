@@ -1,0 +1,1669 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>фрактал: зум + звук</title>
+<script src="https://unpkg.com/tone@14.7.77/build/Tone.js"></script>
+<style>
+  :root {
+    --bg: #0a0a0a;
+    --panel: #171717;
+    --panel-2: #0a0a0a;
+    --border: #262626;
+    --border-2: #404040;
+    --text: #fff;
+    --muted: #737373;
+    --muted-2: #a3a3a3;
+    --dim: #525252;
+    --indigo: #6366f1;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 14px;
+  }
+  body { display: flex; justify-content: center; padding: 12px; }
+  .wrap { display: flex; gap: 12px; width: 100%; align-items: flex-start; }
+  .stage { flex: 1 1 auto; min-width: 0; }
+  .canvas-box {
+    position: relative;
+    height: calc(100vh - 24px);
+    height: calc(100svh - 24px);
+    border-radius: 12px; background: #050505;
+    border: 1px solid var(--border); overflow: hidden;
+  }
+  canvas {
+    width: 100%; height: 100%; display: block; cursor: crosshair;
+    touch-action: none;                 /* пальцем по холсту страница не скроллится и не зумится */
+    -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  }
+
+  .sidebar {
+    width: 240px; flex-shrink: 0;
+    display: flex; flex-direction: column; gap: 8px;
+    font-size: 12px;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100svh - 24px);
+    overflow-y: auto;
+  }
+
+  /* режим + сброс: прилипают к верху панели, чтобы были под рукой при прокрутке */
+  .topbar {
+    position: sticky; top: 0; z-index: 3;
+    display: flex; gap: 8px; align-items: center;
+    background: var(--panel);
+    margin-top: -8px; padding: 8px 0 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar .seg { flex: 1; }
+  .topbar .btn { flex: 0 0 auto; padding: 8px 12px; white-space: nowrap; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .row { display: flex; flex-direction: column; gap: 4px; }
+  .row-h { display: flex; align-items: center; gap: 8px; }
+  .lbl { color: var(--muted); }
+  .val { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .w4 { width: 16px; } .w6 { width: 24px; } .w10 { width: 40px; } .w16 { width: 72px; }
+  input[type="range"] { flex: 1; accent-color: var(--indigo); height: 18px; }
+  /* двойной ползунок уровней: левый бегунок — «все точки до», правый — «ничего глубже» */
+  .dual {
+    --th: 14px;                         /* диаметр бегунка */
+    position: relative; flex: 1; height: 18px; cursor: pointer;
+    touch-action: none; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dual-rail { position: absolute; top: 0; bottom: 0; left: calc(var(--th) / 2); right: calc(var(--th) / 2); }
+  .dual-bar { position: absolute; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; }
+  .dual-bar.track { left: calc(var(--th) / -2); right: calc(var(--th) / -2); background: var(--border-2); }
+  .dual-bar.all { left: calc(var(--th) / -2); background: var(--indigo); }
+  .dual-bar.some { background: var(--indigo); opacity: .4; }
+  .dual-thumb {
+    position: absolute; top: 50%; width: var(--th); height: var(--th);
+    margin: calc(var(--th) / -2) 0 0 calc(var(--th) / -2);
+    border-radius: 50%; outline: none;
+  }
+  .dual-thumb.lo { background: var(--indigo); box-shadow: 0 0 0 2px var(--panel); }
+  .dual-thumb.hi { background: #fff; border: 3px solid var(--indigo); }
+  .dual-thumb:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--muted-2); }
+  .range-note { color: var(--dim); font-size: 11px; line-height: 1.35; }
+  .warn-note { color: #f59e0b; font-size: 11px; line-height: 1.35; }
+  .warn-note[hidden] { display: none; }
+  input[type="number"] {
+    width: 80px; background: #262626; border: 1px solid var(--border-2);
+    border-radius: 4px; padding: 4px 8px; color: var(--text);
+    font-size: 12px; font-family: inherit;
+  }
+  input[type="number"]:focus { outline: none; border-color: var(--indigo); }
+  input[type="checkbox"] { accent-color: var(--indigo); width: 14px; height: 14px; }
+
+  .seg {
+    display: flex; align-items: center; gap: 4px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 2px;
+  }
+  .seg button {
+    flex: 1; background: transparent; border: none;
+    padding: 4px 0; border-radius: 8px;
+    color: var(--dim); cursor: pointer;
+    font-size: 12px; font-family: inherit;
+    transition: background-color .15s, color .15s;
+  }
+  .seg button:hover { color: #d4d4d4; }
+  .seg button.active { background: #404040; color: var(--text); }
+
+  .divider { border-top: 1px solid var(--border); padding-top: 6px; }
+
+  .btn {
+    background: #262626; border: none; padding: 8px;
+    border-radius: 6px; color: #d4d4d4; cursor: pointer;
+    font-size: 12px; font-family: inherit;
+  }
+  .btn:hover { background: #404040; }
+
+  .checkbox-row { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+  .checkbox-row span { color: #a3a3a3; }
+
+  .pal-name { color: var(--muted-2); font-family: ui-monospace, monospace; font-size: 11px; min-height: 14px; }
+  .units { color: #525252; }
+  .hint { color: #404040; text-align: center; line-height: 1.6; }
+  .status { color: var(--muted); font-family: ui-monospace, monospace; font-size: 10.5px; line-height: 1.5; }
+  .hidden { display: none !important; }
+  .group { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s; }
+  .group.dim { opacity: 0.35; }
+  .grp-title { color: var(--dim); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
+  .mode-seg button { padding: 7px 0; font-size: 13px; }
+  /* скрытый раздел «ещё параметры» */
+  .more > summary {
+    list-style: none; cursor: pointer; user-select: none; -webkit-user-select: none;
+    display: flex; align-items: center; gap: 6px;
+    color: var(--muted); padding: 2px 0;
+  }
+  .more > summary::-webkit-details-marker { display: none; }
+  .more > summary::before { content: '▸'; display: inline-block; width: 10px; transition: transform .15s; }
+  .more[open] > summary::before { transform: rotate(90deg); }
+  .more > summary:hover { color: var(--muted-2); }
+  .more-body { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
+  #ov { position: absolute; inset: 0; pointer-events: none; }
+
+  .disco-btn {
+    padding: 14px 10px; font-size: 15px; font-weight: 900;
+    letter-spacing: 0.12em; text-transform: uppercase;
+    border: 2px solid rgba(255,255,255,0.18); border-radius: 14px;
+    color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.5);
+    background: linear-gradient(90deg, #ff0080,#ff4000,#ffea00,#00ff6a,#00e5ff,#8000ff,#ff0080);
+    background-size: 220% 100%; cursor: pointer;
+    animation: discoShimmer 4s linear infinite;
+    box-shadow: 0 0 18px rgba(255,64,160,0.45), 0 0 36px rgba(128,0,255,0.25);
+    transition: transform .15s, box-shadow .2s;
+    font-family: inherit;
+  }
+  .disco-btn:hover { transform: scale(1.03); }
+  .disco-btn:active { transform: scale(0.97); }
+  .disco-btn.on {
+    animation: discoShimmer 0.7s linear infinite, discoPulse 0.9s ease-in-out infinite;
+    box-shadow: 0 0 44px rgba(255,64,160,0.9), 0 0 90px rgba(128,0,255,0.6), inset 0 0 20px rgba(255,255,255,0.3);
+    border-color: rgba(255,255,255,0.5);
+  }
+  @keyframes discoShimmer { from { background-position: 0% 0%; } to { background-position: -220% 0%; } }
+  @keyframes discoPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+
+  /* ── телефон / узкое или портретное окно: холст сверху (прилипает), панель под ним ── */
+  @media (max-width: 720px), (orientation: portrait) and (max-width: 1100px) {
+    :root { --cv-h: max(240px, 56vh); }
+    @supports (height: 1svh) { :root { --cv-h: max(240px, 56svh); } }
+    body { display: block; padding: 0 8px 16px; }
+    .wrap { flex-direction: column; gap: 0; align-items: stretch; }
+    .stage {
+      position: sticky; top: 0; z-index: 5;
+      background: var(--bg); padding: 8px 0;
+    }
+    .canvas-box { height: var(--cv-h); }
+    .sidebar {
+      width: 100%; max-width: 560px; margin: 0 auto;
+      max-height: none; overflow: visible;
+      font-size: 13px;
+    }
+    .topbar { top: calc(var(--cv-h) + 16px); }   /* прямо под холстом */
+  }
+
+  /* ── сенсорный экран: элементы крупнее, под палец ── */
+  @media (pointer: coarse) {
+    input[type="range"] { height: 30px; }
+    .dual { --th: 24px; height: 30px; }
+    .range-note { font-size: 12px; }
+    input[type="checkbox"] { width: 20px; height: 20px; }
+    input[type="number"] { font-size: 16px; width: 100px; padding: 6px 10px; }  /* 16px: iOS не зумит при фокусе */
+    .seg button { padding: 9px 0; font-size: 14px; }
+    .mode-seg button { padding: 10px 0; font-size: 15px; }
+    .btn { padding: 10px 12px; font-size: 14px; }
+    .topbar .btn { padding: 10px 14px; }
+    .checkbox-row { min-height: 32px; }
+    .more > summary { min-height: 36px; font-size: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="stage">
+    <div class="canvas-box"><canvas id="cv"></canvas><canvas id="ov"></canvas></div>
+  </div>
+  <div class="sidebar">
+    <div class="card">
+
+      <!-- режим + сброс зума -->
+      <div class="topbar">
+        <div class="seg mode-seg" id="modeSeg">
+          <button data-m="zoom" class="active">зум</button>
+          <button data-m="sound">звук</button>
+        </div>
+        <button class="btn" id="zoomReset" title="сброс зума">↺ сброс</button>
+      </div>
+
+      <!-- опции зума (видны всегда, в режиме звука притушены) -->
+      <div class="group" id="zoomOpts">
+        <span class="grp-title">зум</span>
+        <label class="checkbox-row">
+          <input type="checkbox" id="contZoom" />
+          <span>непрерывное приближение</span>
+        </label>
+        <div class="row">
+          <span class="lbl">скорость зума</span>
+          <div class="row-h">
+            <input type="range" id="zoomSpeed" min="0" max="100" step="1" value="80" />
+            <span class="val w10" id="zoomSpeedV">0.0160</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- опции звука (видны всегда, в режиме зума притушены) -->
+      <div class="group divider dim" id="soundOpts">
+        <span class="grp-title">звук</span>
+        <div class="row">
+          <span class="lbl" id="sensLbl">скорость реакции мыши</span>
+          <div class="row-h">
+            <input type="range" id="sens" min="0" max="100" step="1" value="69" />
+            <span class="val w6" id="sensV">69</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- перечисление -->
+      <div class="row divider">
+        <span class="lbl">точек всего (взаимнопростые)</span>
+        <div class="row-h">
+          <input type="range" id="maxPoints" min="0" max="1000" step="1" value="855" />
+          <span class="val w16" id="maxPointsV">600.0k</span>
+        </div>
+        <div class="warn-note" id="maxPointsWarn" hidden>⚠ больше 1M точек — может подлагивать</div>
+      </div>
+
+      <div class="row">
+        <span class="lbl">оставить 1 / N (по глубине)</span>
+        <div class="row-h">
+          <input type="range" id="keepN" min="1" max="20" step="1" value="10" />
+          <span class="val w6" id="keepNV">10</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="lbl">уровни фрактала: все до · ничего глубже</span>
+        <div class="row-h">
+          <div class="dual" id="levels">
+            <div class="dual-rail" id="levelsRail">
+              <div class="dual-bar track"></div>
+              <div class="dual-bar all" id="levelsAll"></div>
+              <div class="dual-bar some" id="levelsSome"></div>
+              <div class="dual-thumb lo" id="levelLo" role="slider" tabindex="0" aria-label="все точки до уровня"></div>
+              <div class="dual-thumb hi" id="levelHi" role="slider" tabindex="0" aria-label="ничего глубже уровня"></div>
+            </div>
+          </div>
+          <span class="val w16" id="levelsV">3 – ∞</span>
+        </div>
+        <span class="range-note" id="levelsNote"></span>
+      </div>
+
+      <!-- размер точек -->
+      <div class="row divider">
+        <span class="lbl">размер точек:  r = c / sum<sup>p</sup></span>
+        <div class="row-h">
+          <span class="lbl" style="width:32px">c =</span>
+          <input type="range" id="ptConst" min="1" max="500" step="1" value="333" />
+          <span class="val w10" id="ptConstV">333</span>
+        </div>
+        <div class="row-h">
+          <span class="lbl" style="width:32px">p =</span>
+          <input type="range" id="ptP" min="0.5" max="3" step="0.05" value="1.5" />
+          <span class="val w10" id="ptPV">1.50</span>
+        </div>
+      </div>
+
+      <!-- палитра -->
+      <div class="row divider" style="padding-top:8px">
+        <span class="lbl">палитра</span>
+        <div class="row-h">
+          <input type="range" id="palettePos" min="0" max="1000" step="1" value="500" />
+        </div>
+        <span class="pal-name" id="paletteName">hsv</span>
+      </div>
+
+      <div class="row">
+        <span class="lbl">вращение цветов</span>
+        <div class="row-h">
+          <input type="range" id="rot" min="0" max="1000" step="1" value="0" />
+          <span class="val w10" id="rotV">0.00</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <span class="lbl">модуль раскраски, m =</span>
+        <div class="row-h">
+          <input type="range" id="modM" min="0" max="1000" step="1" value="500" />
+          <span class="val w10" id="modMV">1.00</span>
+        </div>
+      </div>
+
+      <!-- дискотека -->
+      <button class="disco-btn" id="disco">ДИСКОТЕКА</button>
+      <div class="row">
+        <span class="lbl">скорость дискотеки</span>
+        <div class="row-h">
+          <input type="range" id="discoSpeed" min="0" max="100" step="1" value="80" />
+          <span class="val w6" id="discoSpeedV">80</span>
+        </div>
+      </div>
+
+      <!-- редкие параметры: спрятаны, раскрываются по клику -->
+      <details class="more divider" id="more">
+        <summary>ещё параметры</summary>
+        <div class="more-body">
+          <div class="group dim" id="soundMore">
+            <span class="grp-title">звук</span>
+            <div class="row">
+              <span class="lbl">базовая частота</span>
+              <div class="row-h">
+                <input type="number" id="baseFreq" value="2000" min="50" max="20000" step="10" />
+                <span class="units">Гц</span>
+              </div>
+            </div>
+            <div class="row">
+              <label class="checkbox-row">
+                <input type="checkbox" id="arp" />
+                <span>режим арпеджио</span>
+              </label>
+              <div class="row" style="padding-top:4px">
+                <span class="lbl">повторений, n =</span>
+                <div class="row-h">
+                  <input type="range" id="arpN" min="1" max="8" step="1" value="2" />
+                  <span class="val w4" id="arpNV">2</span>
+                </div>
+              </div>
+            </div>
+            <div class="row">
+              <span class="lbl">норма звука (L<sub>p</sub>), p =</span>
+              <input type="number" id="normP" value="1" min="0.1" step="0.1" />
+            </div>
+            <div class="row">
+              <span class="lbl">дубли перед нормировкой</span>
+              <div class="seg" id="dupSeg">
+                <button data-m="keep" class="active">оставить</button>
+                <button data-m="drop">выкинуть</button>
+              </div>
+              <span class="units" id="dupHint">(3,3,5) → норма от (3,3,5)</span>
+            </div>
+          </div>
+          <div class="group divider">
+            <span class="grp-title">отрисовка</span>
+            <div class="row">
+              <span class="lbl">линии разметки до уровня</span>
+              <div class="row-h">
+                <input type="range" id="gridLevels" min="0" max="4" step="1" value="2" />
+                <span class="val w16" id="gridLevelsV">2</span>
+              </div>
+            </div>
+            <div class="row">
+              <span class="lbl">прозрачность точек</span>
+              <div class="row-h">
+                <input type="range" id="ptTransp" min="0" max="95" step="1" value="0" />
+                <span class="val w10" id="ptTranspV">0%</span>
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="softPts" />
+              <span>мягкие края точек (прозрачнее к краю)</span>
+            </label>
+            <div class="row">
+              <span class="lbl">раскраска</span>
+              <div class="seg" id="colorSeg">
+                <button data-m="level">глубина</button>
+                <button data-m="summod" class="active">log mod</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- статус -->
+      <div class="status divider" id="status" style="padding-top:8px;"></div>
+
+    </div>
+
+    <p class="hint" id="hint"></p>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ─── Projection ─────────────────────────────────────────────────────────────
+const SQRT2 = Math.sqrt(2), SQRT6 = Math.sqrt(6);
+function normVec(v){ const s=v[0]+v[1]+v[2]; if(s<=0) return [1/3,1/3,1/3]; return [v[0]/s,v[1]/s,v[2]/s]; }
+function project(v){ const n=normVec(v); return [(n[0]-n[1])/SQRT2, (3*n[2]-1)/SQRT6]; }
+
+const MARGIN = 0.04, PAD = 20;
+function computeViewport(vx, vy, vz, W, H){
+  const [ux,vxp] = project(vx);
+  const [uy,vyp] = project(vy);
+  const [uz,vzp] = project(vz);
+  const minU = Math.min(ux,uy,uz), maxU = Math.max(ux,uy,uz);
+  const minV = Math.min(vxp,vyp,vzp), maxV = Math.max(vxp,vyp,vzp);
+  const uSpan = (maxU-minU) || 0.2;
+  const vSpan = (maxV-minV) || 0.2;
+  const scale = Math.min(
+    (W - 2*PAD) / (uSpan * (1 + 2*MARGIN)),
+    (H - 2*PAD) / (vSpan * (1 + 2*MARGIN)),
+  );
+  return { uCenter:(minU+maxU)/2, vCenter:(minV+maxV)/2, scale };
+}
+function toCanvas(u, v, W, H, vp){
+  return [W/2 + vp.scale*(u - vp.uCenter), H/2 - vp.scale*(v - vp.vCenter)];
+}
+function vecToCanvas(vec, W, H, vp){ const [u,v] = project(vec); return toCanvas(u, v, W, H, vp); }
+function canvasToBary(cx, cy, W, H, vp){
+  const u = (cx - W/2) / vp.scale + vp.uCenter;
+  const v = -(cy - H/2) / vp.scale + vp.vCenter;
+  const c = (v * SQRT6 + 1) / 3;
+  const diff = u * SQRT2;
+  const a = ((1 - c) + diff) / 2;
+  const b = ((1 - c) - diff) / 2;
+  return [a, b, c];
+}
+
+// ─── GCD ────────────────────────────────────────────────────────────────────
+function gcd2(a, b){
+  if (a < 0) a = -a;
+  if (b < 0) b = -b;
+  while (b){ const t = b; b = a % b; a = t; }
+  return a;
+}
+function gcd3(a, b, c){ return gcd2(gcd2(a, b), c); }
+
+// ─── Palette ────────────────────────────────────────────────────────────────
+function hexRGB(h){ const n=parseInt(h.slice(1),16); return [(n>>16)&255, (n>>8)&255, n&255]; }
+function hslToRgb(h, s, l){
+  h = (((h % 360) + 360) % 360) / 360;
+  const q = l < 0.5 ? l*(1+s) : l+s-l*s;
+  const p = 2*l - q;
+  const hue = t => {
+    t = ((t%1)+1)%1;
+    if (t<1/6) return p+(q-p)*6*t;
+    if (t<0.5) return q;
+    if (t<2/3) return p+(q-p)*(2/3-t)*6;
+    return p;
+  };
+  return [255*hue(h+1/3), 255*hue(h), 255*hue(h-1/3)];
+}
+function makeLUT(stops){
+  const lut = stops.map(hexRGB);
+  return t => {
+    const u = Math.max(0, Math.min(1, t));
+    const x = u * (lut.length - 1);
+    const i = Math.floor(x), f = x - i;
+    const a = lut[i], b = lut[Math.min(lut.length-1, i+1)];
+    return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f];
+  };
+}
+function makeCyclicLUT(stops){
+  const lut = stops.map(hexRGB);
+  return t => {
+    const u = ((t%1)+1)%1;
+    const x = u * (lut.length - 1);
+    const i = Math.floor(x), f = x - i;
+    const a = lut[i], b = lut[(i+1) % lut.length];
+    return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f, a[2]+(b[2]-a[2])*f];
+  };
+}
+const PALETTES = {
+  hsv: t => hslToRgb((((t%1)+1)%1)*360, 0.88, 0.55),
+  twilight:         makeCyclicLUT(['#e2d9e2','#aea3c9','#7673b1','#524284','#2d1e3e','#4e3752','#9b6474','#e0a493','#e2d9e2']),
+  twilight_shifted: makeCyclicLUT(['#2d1e3e','#4e3752','#9b6474','#e0a493','#e2d9e2','#aea3c9','#7673b1','#524284','#2d1e3e']),
+  viridis:  makeLUT(['#440154','#482878','#3e4989','#31688e','#26828e','#1f9e89','#35b779','#6ece58','#b5de2b','#fde725']),
+  plasma:   makeLUT(['#0d0887','#46039f','#7201a8','#9c179e','#bd3786','#d8576b','#ed7953','#fb9f3a','#fdca26','#f0f921']),
+  magma:    makeLUT(['#000004','#180f3d','#440f76','#721f81','#9e2f7f','#cd4071','#f1605d','#fd9668','#feca8d','#fcfdbf']),
+  inferno:  makeLUT(['#000004','#1b0c41','#4a0c6b','#781c6d','#a52c60','#cf4446','#ed6925','#fb9a06','#f7d13d','#fcffa4']),
+  turbo:    makeLUT(['#30123b','#4454c3','#4490fe','#1fc8de','#29ef82','#8bf535','#dbd82b','#fd9827','#f23f22','#7a0403']),
+  coolwarm: makeLUT(['#3b4cc0','#688aef','#99baff','#c9d8ef','#dddddd','#f2cbb7','#f7a789','#e36a53','#b40426']),
+  Spectral: makeLUT(['#9e0142','#d53e4f','#f46d43','#fdae61','#fee08b','#ffffbf','#e6f598','#abdda4','#66c2a5','#3288bd','#5e4fa2']),
+};
+const PALETTE_ORDER = ['viridis','plasma','magma','inferno','turbo','hsv','twilight','twilight_shifted','coolwarm','Spectral'];
+
+function paletteColor(t){
+  const N = PALETTE_ORDER.length;
+  const tr = (((t + S.rotation) % 1) + 1) % 1;
+  const u = ((S.palettePos % 1) + 1) % 1;
+  const x = u * N;
+  const i = Math.floor(x) % N;
+  const f = x - Math.floor(x);
+  const a = PALETTES[PALETTE_ORDER[i]](tr);
+  const b = PALETTES[PALETTE_ORDER[(i+1) % N]](tr);
+  const r  = Math.round(a[0]+(b[0]-a[0])*f);
+  const g  = Math.round(a[1]+(b[1]-a[1])*f);
+  const bl = Math.round(a[2]+(b[2]-a[2])*f);
+  return `rgb(${r},${g},${bl})`;
+}
+// «log mod»: позиция в палитре = (ln n mod m) / m, n — сумма тройки
+function logModT(sum){
+  const m = Math.abs(S.modM) || 1;
+  const v = sum > 0 ? Math.log(sum) : 0;
+  return ((v % m) + m) % m / m;
+}
+// Фон в дискотеке красится как точка с суммой n = 0.001 (тот же log mod, та же
+// палитра и вращение), поэтому переливается вместе с точками. Без дискотеки — чёрный.
+const BG_SUM = 0.001;
+
+// ─── «мягкие» точки ─────────────────────────────────────────────────────────
+// Градиент на каждую точку (createRadialGradient) — это десятки тысяч объектов
+// за кадр. Вместо этого один атлас: 256 оттенков палитры × спрайт 64 px с
+// радиальным спадом альфы; точка рисуется drawImage-ом своей клетки. Атлас
+// пересобирается только при смене палитры / вращения (в дискотеке — раз в кадр,
+// это 256 маленьких заливок).
+// drawImage на вызов дороже arc+fill, но ~85% точек меньше 1.5 px — у них мягкий
+// край всё равно не виден, и они рисуются квадратом той же «массы» цвета.
+// В итоге мягкий режим даже быстрее обычного (замер в Chrome: 23 мс против 41 мс
+// на 60k точек; на retina 38 против 48).
+const SOFT_BINS = 256, SOFT_SPR = 64, SOFT_COLS = 16;
+// профиль альфы 1 − x², x = расстояние от центра / радиус: 1 в центре, 0 на краю
+const SOFT_STOPS = [0, 0.2, 0.4, 0.6, 0.8, 1].map(x => [x, +(1 - x*x).toFixed(3)]);
+// точка с радиусом меньше SOFT_TINY физических пикселей → квадрат со стороной
+// r·√(π/2): его площадь = πr²·⟨α⟩, где ⟨α⟩ = ∫(1 − x²)·2x dx = 1/2 — столько же цвета
+const SOFT_TINY = 1.5, SOFT_SQ = Math.sqrt(Math.PI / 2);
+const softAtlas = document.createElement('canvas');
+softAtlas.width = softAtlas.height = SOFT_SPR * SOFT_COLS;
+const softCtx = softAtlas.getContext('2d');
+const softColors = new Array(SOFT_BINS);     // те же оттенки строкой — для мелких квадратов
+let softKey = '';
+function ensureSoftAtlas(){
+  const key = S.palettePos + '|' + S.rotation;
+  if (key === softKey) return;
+  softKey = key;
+  softCtx.clearRect(0, 0, softAtlas.width, softAtlas.height);
+  const h = SOFT_SPR / 2;
+  for (let k = 0; k < SOFT_BINS; k++){
+    softColors[k] = paletteColor((k + 0.5) / SOFT_BINS);
+    const rgb = softColors[k].slice(4, -1);   // "r,g,b"
+    const cx = (k % SOFT_COLS) * SOFT_SPR + h, cy = ((k / SOFT_COLS) | 0) * SOFT_SPR + h;
+    const g = softCtx.createRadialGradient(cx, cy, 0, cx, cy, h - 1);  // −1: не протекать в соседнюю клетку
+    for (const [s, a] of SOFT_STOPS) g.addColorStop(s, `rgba(${rgb},${a})`);
+    softCtx.fillStyle = g;
+    softCtx.fillRect(cx - h, cy - h, SOFT_SPR, SOFT_SPR);
+  }
+}
+function paletteLabel(){
+  const N = PALETTE_ORDER.length;
+  const u = ((S.palettePos%1)+1)%1;
+  const x = u * N;
+  const i = Math.floor(x) % N;
+  const f = x - Math.floor(x);
+  const a = PALETTE_ORDER[i], b = PALETTE_ORDER[(i+1) % N];
+  if (f < 0.02) return a;
+  if (f > 0.98) return b;
+  return `${a} ·${(1-f).toFixed(2)} + ${b} ·${f.toFixed(2)}`;
+}
+
+// ─── modM slider (exponential, 0.5 .. 2.5) ──────────────────────────────────
+const M_MIN = 0.5, M_MAX = 2.5, M_SLIDER_MAX = 1000;
+function sliderToM(pos){ return M_MIN * Math.pow(M_MAX/M_MIN, pos/M_SLIDER_MAX); }
+function mToSlider(m){ const c = Math.max(M_MIN, Math.min(M_MAX, m));
+  return M_SLIDER_MAX * Math.log(c/M_MIN) / Math.log(M_MAX/M_MIN); }
+function mToNorm(m){ return Math.log(m/M_MIN) / Math.log(M_MAX/M_MIN); }
+function normToM(n){ return M_MIN * Math.pow(M_MAX/M_MIN, Math.max(0, Math.min(1, n))); }
+
+// ─── State ──────────────────────────────────────────────────────────────────
+const S = {
+  view: { vx: [1,0,0], vy: [0,1,0], vz: [0,0,1] },
+  W: null,                 // V⁻¹ (viewport inverse)
+  points: [],              // [[a, b, c, M, depth], ...] after filtering
+  statsEnum: 0,            // enumerated count (pre-filter)
+  statsM: 0,               // max M reached
+  maxPoints: 600000,
+  keepN: 10,
+  pointConst: 333,      // размер точек и уровни у зума и звука свои — см. MODE_CFG
+  pointP: 1.5,
+  colorMode: 'summod',
+  modM: 1.0,
+  palettePos: 0.5,
+  rotation: 0,
+  contZoom: false,
+  clickZoomFactor: 0.5,
+  contZoomSpeed: 0.016,
+  disco: false,
+  discoSpeed: 80,        // slider 0..100 → sp 0.0005..0.015; default sits high
+
+  // ─ режим: 'zoom' (клик/непрерывный зум) или 'sound' (наведение → звук) ─
+  mode: 'zoom',
+  baseFreq: 2000,
+  sensitivity: 69,
+  arpeggioMode: false,
+  arpeggioRepeats: 2,
+  normPower: 1,
+  normUnique: false,     // true → Lp-норма только по уникальным координатам
+  hovered: null,         // point array [a, b, c, M, depth] under the cursor
+  screenXY: null,        // Float32Array of canvas coords of S.points (filled in draw)
+  sizeScale: 1,          // point-radius multiplier, see REF_SCALE (filled in draw)
+  cssW: 0, cssH: 0,      // canvas size in CSS px — all geometry/hit-testing uses these
+
+  // ─ уровни: все точки глубины ≤ minLevels рисуются всегда, глубже maxLevel — никогда ─
+  minLevels: 3,
+  maxLevel: Infinity,
+  pointTransp: 0,       // прозрачность точек 0..0.95 (0 — непрозрачные, как было)
+  softPts: true,         // точки с радиальным спадом прозрачности к краю (спрайты, см. ensureSoftAtlas)
+  gridLevels: 2,         // линии: рёбра треугольников уровней 0..gridLevels (0 = только большой треугольник)
+  floor: null,           // { D, rect, pts } — points of depth ≤ D inside rect
+
+  vp: null,
+  // ─ enumeration cache ──────────────────────────────────────────────────
+  // Points enumerated in previous frames live here. Key is fractal depth;
+  // value is a flat array of [a, b, c, M, depth]. On zoom-in we keep only
+  // the points still inside the new rect and extend with higher M as needed.
+  cache: null,       // { byDepth, totalCount, Mdone, rect }
+  cacheW: 0,
+  cacheH: 0,
+};
+
+// ─── maxPoints slider (exponential, 500 .. 2_000_000) ───────────────────────
+const MP_MIN = 500, MP_MAX = 2_000_000, MP_SLIDER = 1000;
+function sliderToMaxPoints(pos){
+  return Math.round(MP_MIN * Math.pow(MP_MAX / MP_MIN, pos / MP_SLIDER));
+}
+function maxPointsToSlider(val){
+  const c = Math.max(MP_MIN, Math.min(MP_MAX, val));
+  return Math.round(MP_SLIDER * Math.log(c / MP_MIN) / Math.log(MP_MAX / MP_MIN));
+}
+
+function fmtInt(n){
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M';
+  if (n >= 1_000)     return (n / 1_000).toFixed(1) + 'k';
+  return String(n);
+}
+
+// ─── Enumeration (canvas-rectangle, coprime only) ───────────────────────────
+// Enumerate integer (a, b, c) ≥ 0 with a+b+c=M whose simplex projection falls
+// into the canvas rectangle (not just the viewport triangle). The two
+// constraints u ∈ [uMin, uMax] and v ∈ [vMin, vMax] translate into integer
+// ranges for c (scanline outer) and then a - b (scanline inner), so the whole
+// enumerator is output-sensitive. gcd=1 filter removes duplicates — every
+// rational simplex point has exactly one coprime representative.
+//
+// Instead of enumerating fresh each frame, we incrementally fill a cache that
+// persists across zoom steps. extendCache picks up where the last call left
+// off (cache.Mdone) and keeps adding until cache.totalCount hits targetCount.
+function extendCache(cache, rect, targetCount){
+  let M = Math.max(1, cache.Mdone + 1);
+  const M_CAP = 20_000_000;
+  const EPS = 1e-9;
+
+  while (M < M_CAP && cache.totalCount < targetCount){
+    const Msqrt2 = M * SQRT2;
+    const Msqrt6 = M * SQRT6;
+    const U1 = Msqrt2 * rect.uMin;
+    const U2 = Msqrt2 * rect.uMax;
+    const cLow  = Math.max(0, Math.ceil((M + Msqrt6*rect.vMin)/3 - EPS));
+    const cHigh = Math.min(M, Math.floor((M + Msqrt6*rect.vMax)/3 + EPS));
+
+    if (cHigh >= cLow){
+      for (let c = cLow; c <= cHigh; c++){
+        const ab = M - c;
+        const aLow  = Math.max(0, Math.ceil((ab + U1) / 2 - EPS));
+        const aHigh = Math.min(ab, Math.floor((ab + U2) / 2 + EPS));
+        if (aHigh < aLow) continue;
+
+        for (let a = aLow; a <= aHigh; a++){
+          const b = ab - a;
+          if (gcd3(a, b, c) !== 1) continue;
+          const depth = computeDepth(a, b, c);
+          let arr = cache.byDepth.get(depth);
+          if (!arr){ arr = []; cache.byDepth.set(depth, arr); }
+          arr.push([a, b, c, M, depth]);
+          cache.totalCount++;
+        }
+      }
+    }
+    M++;
+  }
+
+  cache.Mdone = M - 1;
+}
+
+// Depth: iterations of sort → [x, y-x, z-y] until a fixed point of the form
+// (0, 0, k). Interior phase (all three positive) is handled by the naive loop;
+// as soon as the smallest coord hits 0, we switch to fast Euclid on (y, z) —
+// one `(z, y) → (z mod y, y)` jump replaces up to `z/y` naive iterations.
+function computeDepth(a, b, c){
+  let d = 0;
+  for (let k = 0; k < 50; k++){
+    let x, y, z;
+    if (a <= b){
+      if (b <= c){ x=a; y=b; z=c; }
+      else if (a <= c){ x=a; y=c; z=b; }
+      else { x=c; y=a; z=b; }
+    } else {
+      if (a <= c){ x=b; y=a; z=c; }
+      else if (b <= c){ x=b; y=c; z=a; }
+      else { x=c; y=b; z=a; }
+    }
+    if (x === 0){
+      // fast Euclid on (y, z)
+      if (y === 0) return d;
+      while (y > 0){
+        const kk = (z / y) | 0;
+        z -= kk * y;
+        d += kk;
+        if (z === 0) return d;
+        const t = y; y = z; z = t;
+      }
+      return d;
+    }
+    a = x; b = y - x; c = z - y;
+    d++;
+  }
+  return d;
+}
+
+function regenerate(){
+  const W = S.cssW, H = S.cssH;
+  if (W < 2 || H < 2){ S.points = []; S.statsEnum = 0; return; }
+
+  const vp = computeViewport(S.view.vx, S.view.vy, S.view.vz, W, H);
+  S.vp = vp;
+
+  // Enumerate in a buffer around the visible canvas so that when continuous
+  // zoom drifts the viewport center, the display stays inside the cached rect
+  // and we don't flash empty edges while re-enumerating.
+  const OVERSAMPLE = 3.0;  // 3× in each dim → 9× area
+  const halfW = OVERSAMPLE * W / (2 * vp.scale);
+  const halfH = OVERSAMPLE * H / (2 * vp.scale);
+  const rect = {
+    uMin: vp.uCenter - halfW,
+    uMax: vp.uCenter + halfW,
+    vMin: vp.vCenter - halfH,
+    vMax: vp.vCenter + halfH,
+  };
+  const EPS = 1e-9;
+
+  let cache = S.cache;
+  // Cache can be reused only when the new rect is fully inside the enumerated
+  // region AND the canvas hasn't resized. On zoom-in through shrinkToward this
+  // usually holds; on resize or zoom-out we invalidate and start over.
+  const canReuse = cache && S.cacheW === W && S.cacheH === H
+    && cache.rect.uMin - EPS <= rect.uMin
+    && cache.rect.uMax + EPS >= rect.uMax
+    && cache.rect.vMin - EPS <= rect.vMin
+    && cache.rect.vMax + EPS >= rect.vMax;
+
+  if (canReuse){
+    // Prune points that fell out of frame — their enumeration up to Mdone
+    // still covered them for the old (larger) rect, so after this prune the
+    // cache is exactly "all coprime triples in the new rect with sum ≤ Mdone".
+    const newByDepth = new Map();
+    let total = 0;
+    for (const [d, arr] of cache.byDepth){
+      const filtered = [];
+      for (let i = 0; i < arr.length; i++){
+        const p = arr[i];
+        const Minv = 1 / p[3];
+        const u = (p[0] - p[1]) * Minv / SQRT2;
+        const v = (3*p[2] - p[3]) * Minv / SQRT6;
+        if (u >= rect.uMin - EPS && u <= rect.uMax + EPS
+         && v >= rect.vMin - EPS && v <= rect.vMax + EPS){
+          filtered.push(p);
+        }
+      }
+      if (filtered.length > 0){
+        newByDepth.set(d, filtered);
+        total += filtered.length;
+      }
+    }
+    cache.byDepth = newByDepth;
+    cache.totalCount = total;
+    cache.rect = rect;
+    if (cache.totalCount < S.maxPoints){
+      extendCache(cache, rect, S.maxPoints);
+    }
+  } else {
+    cache = { byDepth: new Map(), totalCount: 0, Mdone: 0, rect };
+    extendCache(cache, rect, S.maxPoints);
+    S.cache = cache;
+  }
+  S.cacheW = W; S.cacheH = H;
+
+  S.statsEnum = cache.totalCount;
+  S.statsM = cache.Mdone;
+
+  // Level floor: every point of depth ≤ D in the rect, regardless of maxPoints.
+  // Depth is absolute (counted from the whole simplex), same as in the
+  // triangle-subdivision version: the BFS level there == computeDepth here.
+  const D = S.minLevels;
+  let fl = S.floor;
+  if (fl && fl.D === D && rectInside(rect, fl.rect)){
+    if (fl.rect !== rect){
+      fl = { D, rect, pts: fl.pts.filter(p => pointInRect(p, rect)) };
+    }
+  } else {
+    fl = { D, rect, pts: levelFloor(D, rect) };
+  }
+  S.floor = fl;
+
+  // Pick what to draw: the level floor, then lowest-depth buckets above it,
+  // until we hit the target. Target is 1 / keepN of the user-requested
+  // maxPoints (not of cache size), so the drawing count stays stable even if
+  // the cache overshoots. The floor may exceed the target — that's the point.
+  const target = Math.max(1, Math.ceil(S.maxPoints / Math.max(1, S.keepN)));
+  const keys = [...cache.byDepth.keys()].filter(k => k > D && k <= S.maxLevel).sort((a, b) => a - b);
+  const out = fl.pts.slice();
+  for (let k = 0; k < keys.length; k++){
+    if (out.length >= target) break;
+    const arr = cache.byDepth.get(keys[k]);
+    const take = Math.min(arr.length, target - out.length);
+    for (let i = 0; i < take; i++) out.push(arr[i]);
+    if (out.length >= target) break;
+  }
+  S.points = out;
+  S.hovered = null;
+}
+
+// ─── Level floor (BFS over the triangle subdivision, clipped to rect) ───────
+// Sub-triangles of [x, y, z] are the cumulative sums along each permutation,
+// exactly as in the sound version. A triangle whose (u, v) bounding box misses
+// the rect is pruned with its whole subtree: every triangle containing a
+// visible vertex touches the rect, so no visible vertex is lost.
+const PERMS = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+const RECT_EPS = 1e-9;
+function pointInRect(p, rect){
+  const Minv = 1 / p[3];
+  const u = (p[0] - p[1]) * Minv / SQRT2;
+  const v = (3*p[2] - p[3]) * Minv / SQRT6;
+  return u >= rect.uMin - RECT_EPS && u <= rect.uMax + RECT_EPS
+      && v >= rect.vMin - RECT_EPS && v <= rect.vMax + RECT_EPS;
+}
+function rectInside(inner, outer){
+  return outer.uMin - RECT_EPS <= inner.uMin && outer.uMax + RECT_EPS >= inner.uMax
+      && outer.vMin - RECT_EPS <= inner.vMin && outer.vMax + RECT_EPS >= inner.vMax;
+}
+function levelFloor(D, rect){
+  const seen = new Set();
+  const out = [];
+  let level = [[[1,0,0], [0,1,0], [0,0,1]]];
+  for (let d = 0; d <= D; d++){
+    const next = [];
+    for (const tri of level){
+      let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+      for (const q of tri){
+        const s = q[0] + q[1] + q[2];
+        const u = (q[0] - q[1]) / (s * SQRT2);
+        const v = (3*q[2] - s) / (s * SQRT6);
+        if (u < uMin) uMin = u; if (u > uMax) uMax = u;
+        if (v < vMin) vMin = v; if (v > vMax) vMax = v;
+      }
+      if (uMax < rect.uMin || uMin > rect.uMax || vMax < rect.vMin || vMin > rect.vMax) continue;
+      for (const q of tri){
+        const key = (q[0] * 4096 + q[1]) * 4096 + q[2];
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const p = [q[0], q[1], q[2], q[0] + q[1] + q[2], d];
+        if (pointInRect(p, rect)) out.push(p);
+      }
+      if (d < D){
+        for (const perm of PERMS){
+          const a = tri[perm[0]], b = tri[perm[1]], c = tri[perm[2]];
+          const ab = [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+          next.push([a, ab, [ab[0]+c[0], ab[1]+c[1], ab[2]+c[2]]]);
+        }
+      }
+    }
+    level = next;
+  }
+  return out;
+}
+
+// ─── Line markup: edges of the subdivision triangles of levels 0..L ─────────
+// Level 0 is the whole simplex. Subdividing a triangle [x, y, z] into its six
+// sub-triangles adds six segments from the centre s = x+y+z: to the three
+// vertices and to the three edge mediants x+y, y+z, z+x — these are exactly the
+// edges of the level-(k+1) triangles that are not parts of older edges, so
+// every line is drawn once, in the style of the level where it appeared.
+// All endpoints are fractal points, so the lines always pass through the dots.
+// Segments are built once per L in (u, v) coordinates; draws only map them.
+const GRID_STYLE = [  // [alpha, line width in CSS px] for levels 0, 1, 2, 3, 4
+  [0.40, 1.3], [0.32, 1.1], [0.20, 0.9], [0.11, 0.75], [0.07, 0.6],
+];
+function uvOf(q){
+  const s = q[0] + q[1] + q[2];
+  return [(q[0] - q[1]) / (s * SQRT2), (3*q[2] - s) / (s * SQRT6)];
+}
+function add3(a, b){ return [a[0]+b[0], a[1]+b[1], a[2]+b[2]]; }
+let gridCache = null;   // { L, levels: [Float64Array [u0, v0, u1, v1, …] per level] }
+function gridSegments(L){
+  if (gridCache && gridCache.L === L) return gridCache.levels;
+  const X = [1,0,0], Y = [0,1,0], Z = [0,0,1];
+  const [ux, uy, uz] = [uvOf(X), uvOf(Y), uvOf(Z)];
+  const levels = [Float64Array.from([...ux, ...uy, ...uy, ...uz, ...uz, ...ux])];
+  let tris = [[X, Y, Z]];
+  for (let k = 1; k <= L; k++){
+    const segs = [], next = [];
+    for (const tri of tris){
+      const [x, y, z] = tri;
+      const c = uvOf(add3(add3(x, y), z));
+      for (const q of [x, y, z, add3(x, y), add3(y, z), add3(z, x)]){
+        const e = uvOf(q);
+        segs.push(c[0], c[1], e[0], e[1]);
+      }
+      if (k < L){
+        for (const perm of PERMS){
+          const a = tri[perm[0]], ab = add3(a, tri[perm[1]]);
+          next.push([a, ab, add3(ab, tri[perm[2]])]);
+        }
+      }
+    }
+    levels.push(Float64Array.from(segs));
+    tris = next;
+  }
+  gridCache = { L, levels };
+  return levels;
+}
+
+// Liang–Barsky: clip a segment to a box, result in CLIP. Keeps canvas
+// coordinates small even at huge zoom, and skips segments that are off-screen.
+const CLIP = new Float64Array(4);
+function clipToBox(x0, y0, x1, y1, xmin, ymin, xmax, ymax){
+  const dx = x1 - x0, dy = y1 - y0;
+  let t0 = 0, t1 = 1;
+  for (let side = 0; side < 4; side++){
+    const p = side === 0 ? -dx : side === 1 ? dx : side === 2 ? -dy : dy;
+    const q = side === 0 ? x0 - xmin : side === 1 ? xmax - x0 : side === 2 ? y0 - ymin : ymax - y0;
+    if (p === 0){ if (q < 0) return false; continue; }
+    const r = q / p;
+    if (p < 0){ if (r > t1) return false; if (r > t0) t0 = r; }
+    else      { if (r < t0) return false; if (r < t1) t1 = r; }
+  }
+  CLIP[0] = x0 + t0*dx; CLIP[1] = y0 + t0*dy;
+  CLIP[2] = x0 + t1*dx; CLIP[3] = y0 + t1*dy;
+  return true;
+}
+
+function drawGrid(W, H, vp){
+  const levels = gridSegments(S.gridLevels);
+  const m = 4;                                  // px of slack around the canvas
+  const ox = W/2 - vp.scale * vp.uCenter, oy = H/2 + vp.scale * vp.vCenter;
+  // thinner lines on small canvases (phone), so dense corner fans don't turn
+  // into a grey haze; zoom-independent, laptop-size canvases stay at ×1
+  const base = computeViewport([1,0,0], [0,1,0], [0,0,1], W, H).scale;
+  const thin = Math.min(1, Math.max(0.6, base / REF_SCALE));
+  for (let k = 0; k < levels.length; k++){
+    const segs = levels[k];
+    const st = GRID_STYLE[Math.min(k, GRID_STYLE.length - 1)];
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i += 4){
+      if (!clipToBox(ox + vp.scale*segs[i],   oy - vp.scale*segs[i+1],
+                     ox + vp.scale*segs[i+2], oy - vp.scale*segs[i+3],
+                     -m, -m, W + m, H + m)) continue;
+      ctx.moveTo(CLIP[0], CLIP[1]);
+      ctx.lineTo(CLIP[2], CLIP[3]);
+    }
+    ctx.strokeStyle = `rgba(255,255,255,${st[0]})`;
+    ctx.lineWidth = st[1] * thin;
+    ctx.stroke();
+  }
+}
+
+// ─── Draw ───────────────────────────────────────────────────────────────────
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const ov = document.getElementById('ov');     // overlay: hover highlight + freq bar
+const octx = ov.getContext('2d');
+// Backing store is devicePixelRatio × CSS size (capped at 2 for speed), so dots
+// and text are sharp on phones and retina screens. Geometry stays in CSS px:
+// every draw starts with setTransform(DPR) and pointer coords need no scaling.
+let DPR = 1;
+const REF_SCALE = 600;   // px per simplex unit at zero zoom on a ~1200×850 canvas
+function resizeCanvas(){
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  S.cssW = cv.offsetWidth; S.cssH = cv.offsetHeight;
+  for (const c of [cv, ov]){
+    c.width  = Math.round(S.cssW * DPR);
+    c.height = Math.round(S.cssH * DPR);
+  }
+}
+
+function draw(){
+  const W = S.cssW, H = S.cssH;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (S.disco){
+    ctx.fillStyle = paletteColor(logModT(BG_SUM));
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // regenerate() has already filled S.vp from the current canvas size;
+  // only recompute if a draw-only call (e.g. palette tweak) is racing a resize.
+  const vp = S.vp || computeViewport(S.view.vx, S.view.vy, S.view.vz, W, H);
+  S.vp = vp;
+
+  // Point radius scales with the on-screen size of the lattice: ×2 zoom → dots
+  // ×2 (density stays constant relative to lattice spacing), and a phone canvas
+  // 2.5× smaller than a laptop one gets 2.5× smaller dots — the picture looks
+  // the same everywhere. REF_SCALE ≈ full-simplex scale on a laptop canvas, so
+  // there c = 100 means what it always did.
+  const sizeScale = vp.scale / REF_SCALE;
+  S.sizeScale = sizeScale;
+
+  // thin markup lines: the whole simplex + subdivision triangles up to gridLevels
+  drawGrid(W, H, vp);
+
+  let maxDepth = 1;
+  for (let i = 0; i < S.points.length; i++){
+    const d = S.points[i][4];
+    if (d > maxDepth) maxDepth = d;
+  }
+
+  const summod = S.colorMode === 'summod';
+
+  if (!S.screenXY || S.screenXY.length < 2 * S.points.length){
+    S.screenXY = new Float32Array(2 * S.points.length);
+  }
+  const xy = S.screenXY;
+
+  const soft = S.softPts;
+  if (soft) ensureSoftAtlas();
+  let lastK = -1;                 // последний fillStyle мелких мягких точек
+
+  ctx.globalAlpha = 1 - S.pointTransp;
+  for (let i = 0; i < S.points.length; i++){
+    const p = S.points[i];
+    const a = p[0], b = p[1], c = p[2], sum = p[3], depth = p[4];
+    const [px, py] = vecToCanvas([a, b, c], W, H, vp);
+    xy[2*i] = px; xy[2*i+1] = py;
+    const safe = Math.max(1e-6, sum);
+    const r = Math.max(0.3, (S.pointConst / Math.pow(safe, S.pointP)) * sizeScale);
+
+    const t = summod ? logModT(sum) : depth / maxDepth;
+
+    if (soft){
+      // t = 1 (самый глубокий уровень) ≡ t = 0 после вращения палитры — как в paletteColor
+      const k = ((t * SOFT_BINS) | 0) % SOFT_BINS;
+      if (r * DPR < SOFT_TINY){
+        if (k !== lastK){ ctx.fillStyle = softColors[k]; lastK = k; }
+        const s = r * SOFT_SQ;
+        ctx.fillRect(px - s / 2, py - s / 2, s, s);
+        continue;
+      }
+      ctx.drawImage(softAtlas, (k % SOFT_COLS) * SOFT_SPR, ((k / SOFT_COLS) | 0) * SOFT_SPR,
+                    SOFT_SPR, SOFT_SPR, px - r, py - r, 2 * r, 2 * r);
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(px, py, r, 0, Math.PI*2);
+    ctx.fillStyle = paletteColor(t);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  drawOverlay();
+  updateStatus();
+}
+
+// Hover highlight lives on its own canvas so moving the mouse never forces a
+// redraw of all points (matters with many levels / tens of thousands of dots).
+function drawOverlay(){
+  const W = S.cssW, H = S.cssH;
+  octx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  octx.clearRect(0, 0, W, H);
+  if (S.mode !== 'sound' || !S.hovered || !S.vp) return;
+  const p = S.hovered;
+  const [px, py] = vecToCanvas([p[0], p[1], p[2]], W, H, S.vp);
+  const r = Math.max(0.3, (S.pointConst / Math.pow(Math.max(1e-6, p[3]), S.pointP)) * S.sizeScale);
+  octx.beginPath();
+  octx.arc(px, py, Math.max(5, Math.min(r * 2.5, r + 10)), 0, Math.PI*2);
+  octx.fillStyle = '#fff';
+  octx.shadowColor = '#88aaff';
+  octx.shadowBlur = 14;
+  octx.fill();
+  octx.shadowBlur = 0;
+
+  const freqStr = chordOf(p)
+    .map(n => n.freq.toFixed(1) + 'Hz' + (n.mult > 1 ? ` ×${n.mult}` : ''))
+    .join(' · ');
+  // one line if it fits, otherwise two (narrow phone canvas)
+  const head = `(${p[0]},${p[1]},${p[2]})`, lvl = `уровень ${p[4]}`;
+  octx.font = '12px monospace';
+  const one = `${head}  →  ${freqStr}   ·  ${lvl}`;
+  const lines = octx.measureText(one).width <= W - 24 ? [one] : [`${head}  ·  ${lvl}`, freqStr];
+  const barH = 10 + 16 * lines.length;
+  octx.fillStyle = 'rgba(0,0,0,0.82)';
+  octx.fillRect(6, H - 6 - barH, W - 12, barH);
+  octx.fillStyle = '#999';
+  lines.forEach((ln, i) => octx.fillText(ln, 12, H - 6 - barH + 17 + 16 * i));
+}
+
+// ─── Sound (Tone.js) ────────────────────────────────────────────────────────
+let synth = null;
+let lastPlayMs = 0;
+let arpTimers = [];
+let hoverTimer = null;
+
+function ensureSynth(){
+  if (!synth){
+    synth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'sine' },
+      envelope: { attack: 0.02, decay: 0.15, sustain: 0.2, release: 0.8 },
+    }).toDestination();
+    // Loudness = multiplicity: velocity = mult / 3 (linear amplitude), and the
+    // synth is +20·log10(3) dB louder than before to compensate, so a chord of
+    // three distinct notes sounds exactly as it used to.
+    synth.set({ volume: -14 + 20 * Math.log10(MAX_MULT) });
+  }
+}
+const MAX_MULT = 3;
+
+// Chord of a point: unique coordinates (in first-occurrence order), each with
+// its multiplicity, frequency = baseFreq · x / ‖·‖_p.
+// The norm is taken over all three coordinates (3,3,5) or, when duplicates
+// are dropped, over the unique ones only (3,5).
+function chordOf(p){
+  const v = [p[0], p[1], p[2]];
+  const mult = new Map();
+  for (const x of v) mult.set(x, (mult.get(x) || 0) + 1);
+  const uniq = [...mult.keys()];
+  const normOver = S.normUnique ? uniq : v;
+  const q = S.normPower;
+  const denom = Math.pow(normOver.reduce((s, x) => s + Math.pow(Math.abs(x), q), 0), 1/q);
+  return uniq.map(x => ({
+    x,
+    freq: denom === 0 ? 0 : S.baseFreq * x / denom,
+    mult: mult.get(x),
+  }));
+}
+
+function playPoint(p){
+  if (typeof Tone === 'undefined') return;   // Tone.js не загрузился (нет сети)
+  const now = Date.now();
+  if (now - lastPlayMs < 120) return;
+  lastPlayMs = now;
+  const notes = chordOf(p).filter(n => n.freq > 20);
+  const hit = (n, dur) => synth.triggerAttackRelease(n.freq, dur, undefined, n.mult / MAX_MULT);
+  startAudio().then(() => {
+    ensureSynth();
+    arpTimers.forEach(clearTimeout);
+    arpTimers = [];
+    synth.releaseAll();
+    if (!S.arpeggioMode){
+      for (let rep = 0; rep < S.arpeggioRepeats; rep++){
+        arpTimers.push(setTimeout(() => notes.forEach(n => hit(n, 0.22)), rep*380));
+      }
+    } else {
+      const noteDurMs = 140;
+      const sequence = [];
+      for (let r = 0; r < S.arpeggioRepeats; r++) sequence.push(...notes);
+      sequence.forEach((n, i) => {
+        arpTimers.push(setTimeout(() => hit(n, 0.12), i*noteDurMs));
+      });
+    }
+  });
+}
+
+function stopSound(){
+  if (hoverTimer){ clearTimeout(hoverTimer); hoverTimer = null; }
+  arpTimers.forEach(clearTimeout);
+  arpTimers = [];
+  if (synth) synth.releaseAll();
+}
+
+// nearest drawn point within maxDist px, using canvas coords cached by draw()
+const MOUSE_RADIUS = 30, TOUCH_RADIUS = 44;   // палец толще курсора
+function findNearest(cx, cy, maxDist = MOUSE_RADIUS){
+  const n = S.points.length, xy = S.screenXY;
+  if (!n || !xy) return null;
+  let best = -1, bestD = maxDist * maxDist;
+  for (let i = 0; i < n; i++){
+    const dx = cx - xy[2*i], dy = cy - xy[2*i+1];
+    const d = dx*dx + dy*dy;
+    if (d < bestD){ bestD = d; best = i; }
+  }
+  return best >= 0 ? S.points[best] : null;
+}
+
+function soundHover(){
+  if (S.mode !== 'sound' || !hoverPos) return;
+  const h = findNearest(hoverPos.x, hoverPos.y, pointerTouch ? TOUCH_RADIUS : MOUSE_RADIUS);
+  const changed = h !== S.hovered;
+  if (changed){ S.hovered = h; drawOverlay(); }
+  // Мышь: каждая остановка курсора на точке переигрывает её (как в оригинале).
+  // Палец: дрожание на месте не переигрывает — звучит только смена точки.
+  if (pointerTouch && !changed) return;
+  if (hoverTimer){ clearTimeout(hoverTimer); hoverTimer = null; }
+  if (h){
+    const dwell = Math.round((1 - S.sensitivity/100) * 800);
+    hoverTimer = setTimeout(() => { if (S.hovered) playPoint(S.hovered); }, dwell);
+  }
+}
+
+function updateStatus(){
+  const scaleStr = S.vp ? S.vp.scale.toExponential(2) : '—';
+  $('status').textContent =
+    `cache=${S.statsEnum}  draw=${S.points.length}  Mmax=${S.statsM}\n` +
+    `уровни ${S.minLevels}–${S.maxLevel === Infinity ? '∞' : S.maxLevel}, все≤${S.minLevels}: ${S.floor ? S.floor.pts.length : 0}  ` +
+    `scale=${scaleStr}`;
+}
+
+// ─── Zoom ───────────────────────────────────────────────────────────────────
+function lerp3(a, b, k){ return [a[0]+k*(b[0]-a[0]), a[1]+k*(b[1]-a[1]), a[2]+k*(b[2]-a[2])]; }
+function clampToSimplex(p){
+  // Clip to the non-negative orthant and renormalise so corners of the viewport
+  // triangle stay valid simplex points even if the user clicks outside it.
+  let a = p[0] < 0 ? 0 : p[0];
+  let b = p[1] < 0 ? 0 : p[1];
+  let c = p[2] < 0 ? 0 : p[2];
+  const s = a + b + c;
+  if (s < 1e-9) return [1/3, 1/3, 1/3];
+  return [a/s, b/s, c/s];
+}
+function shrinkToward(target, k){
+  target = clampToSimplex(target);
+  S.view.vx = lerp3(S.view.vx, target, k);
+  S.view.vy = lerp3(S.view.vy, target, k);
+  S.view.vz = lerp3(S.view.vz, target, k);
+  regenerate();
+  draw();
+}
+
+// ─── Pointer input: mouse, finger, stylus ───────────────────────────────────
+// hoverPos is where the "cursor" is: for a mouse — whenever it is over the
+// canvas; for a finger — only while it touches the canvas. Continuous zoom
+// and sound hover both follow hoverPos.
+let hoverPos = null;
+let touchDown = false;      // палец/стилус сейчас на холсте
+let pointerTouch = false;   // последний указатель — не мышь
+function canvasPos(e){
+  const r = cv.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+cv.addEventListener('pointerdown', e => {
+  pointerTouch = e.pointerType !== 'mouse';
+  if (pointerTouch) touchDown = true;
+  else if (e.button !== 0) return;
+  hoverPos = canvasPos(e);
+  if (S.mode !== 'sound') return;
+  // тап / клик по точке — сыграть сразу, без задержки
+  const h = findNearest(hoverPos.x, hoverPos.y, pointerTouch ? TOUCH_RADIUS : MOUSE_RADIUS);
+  if (h !== S.hovered){ S.hovered = h; drawOverlay(); }
+  if (hoverTimer){ clearTimeout(hoverTimer); hoverTimer = null; }
+  if (h){ lastPlayMs = 0; playPoint(h); }
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse' && !touchDown) return;   // стилус над экраном без касания
+  pointerTouch = e.pointerType !== 'mouse';
+  hoverPos = canvasPos(e);
+  soundHover();
+});
+function endTouch(e){
+  if (e.pointerType === 'mouse') return;
+  touchDown = false;
+  hoverPos = null;   // непрерывный зум останавливается; подсветка точки остаётся, чтобы прочитать частоты
+}
+cv.addEventListener('pointerup', endTouch);
+cv.addEventListener('pointercancel', endTouch);
+cv.addEventListener('pointerleave', e => {
+  if (e.pointerType !== 'mouse') return;
+  hoverPos = null;
+  if (hoverTimer){ clearTimeout(hoverTimer); hoverTimer = null; }
+  if (S.hovered){ S.hovered = null; drawOverlay(); }
+});
+// долгое нажатие пальцем (непрерывный зум) не должно открывать контекстное меню
+cv.addEventListener('contextmenu', e => { if (pointerTouch) e.preventDefault(); });
+cv.addEventListener('click', e => {
+  if (S.mode !== 'zoom') return;  // в режиме звука клик/тап играет точку (см. pointerdown)
+  if (S.contZoom) return;  // continuous mode handles zoom itself
+  const { x, y } = canvasPos(e);
+  const target = canvasToBary(x, y, S.cssW, S.cssH, S.vp);
+  shrinkToward(target, S.clickZoomFactor);
+});
+
+let contRAF = null;
+function contStep(){
+  if (!S.contZoom || S.mode !== 'zoom'){ contRAF = null; return; }
+  if (hoverPos){
+    const target = canvasToBary(hoverPos.x, hoverPos.y, S.cssW, S.cssH, S.vp);
+    shrinkToward(target, S.contZoomSpeed);
+  }
+  contRAF = requestAnimationFrame(contStep);
+}
+
+// ─── UI wiring ──────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+$('zoomReset').addEventListener('click', () => {
+  S.view.vx = [1,0,0]; S.view.vy = [0,1,0]; S.view.vz = [0,0,1];
+  regenerate(); draw();
+});
+$('contZoom').addEventListener('change', e => {
+  S.contZoom = e.target.checked;
+  if (S.contZoom && S.mode === 'zoom' && !contRAF) contRAF = requestAnimationFrame(contStep);
+});
+
+// ─── Mode switch: зум / звук ────────────────────────────────────────────────
+// подсказки под устройство: телефон/планшет (нет hover) или мышь/тачпад
+const TOUCH_UI = matchMedia('(hover: none)').matches;
+const HINTS = TOUCH_UI ? {
+  zoom:  'тап → зум ×2 к точке<br/>с «непрерывным приближением» — держи палец на экране',
+  sound: 'веди пальцем по точкам — они звучат<br/>тап по точке — сыграть',
+} : {
+  zoom:  'клик → зум ×2 к точке<br/>включи «непрерывное приближение» и двигай мышь',
+  sound: 'наведи на точку, чтобы услышать<br/>клик по точке — сыграть ещё раз',
+};
+function setMode(m){
+  const changed = m !== S.mode;
+  S.mode = m;
+  document.querySelectorAll('#modeSeg button').forEach(x => x.classList.toggle('active', x.dataset.m === m));
+  // панель не перестраивается: неактивная группа просто притушена
+  $('zoomOpts').classList.toggle('dim', m !== 'zoom');
+  $('soundOpts').classList.toggle('dim', m !== 'sound');
+  $('soundMore').classList.toggle('dim', m !== 'sound');
+  $('hint').innerHTML = HINTS[m];
+  if (changed){ applyModeCfg(m); regenerate(); draw(); }   // у вкладки свои уровни и размер точек
+  if (m === 'zoom'){
+    stopSound();
+    S.hovered = null;
+    if (S.contZoom && !contRAF) contRAF = requestAnimationFrame(contStep);
+  } else {
+    soundHover();
+  }
+  drawOverlay();
+}
+$('modeSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-m]');
+  if (b){ setMode(b.dataset.m); unlockAudio(); }   // клик по «звук» — уже жест, будим звук сразу
+});
+
+$('baseFreq').addEventListener('input', e => {
+  S.baseFreq = +e.target.value || 440;
+  drawOverlay();
+});
+$('sens').addEventListener('input', e => {
+  S.sensitivity = +e.target.value;
+  $('sensV').textContent = S.sensitivity;
+});
+$('arp').addEventListener('change', e => { S.arpeggioMode = e.target.checked; });
+$('arpN').addEventListener('input', e => {
+  S.arpeggioRepeats = +e.target.value;
+  $('arpNV').textContent = S.arpeggioRepeats;
+});
+$('dupSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-m]');
+  if (!b) return;
+  S.normUnique = b.dataset.m === 'drop';
+  document.querySelectorAll('#dupSeg button').forEach(x => x.classList.toggle('active', x === b));
+  $('dupHint').textContent = S.normUnique ? '(3,3,5) → норма от (3,5)' : '(3,3,5) → норма от (3,3,5)';
+  drawOverlay();
+});
+$('normP').addEventListener('input', e => {
+  S.normPower = +e.target.value || 1;
+  drawOverlay();
+});
+$('maxPoints').addEventListener('input', e => {
+  S.maxPoints = sliderToMaxPoints(+e.target.value);
+  $('maxPointsV').textContent = fmtInt(S.maxPoints);
+  $('maxPointsWarn').hidden = S.maxPoints <= 1_000_000;
+  regenerate(); draw();
+});
+$('zoomSpeed').addEventListener('input', e => {
+  S.contZoomSpeed = +e.target.value * 0.0002;  // 0..100 → 0..0.02
+  $('zoomSpeedV').textContent = S.contZoomSpeed.toFixed(4);
+});
+// ─── Двойной ползунок уровней ───────────────────────────────────────────────
+// Левый бегунок (lo): все точки уровней 0..lo рисуются всегда (см. levelFloor).
+// Правый (hi): точек глубже hi нет совсем. Между ними — сколько влезет в лимит
+// точек, как раньше. Шкала: 0..12 по одному, дальше крупнее — при зуме глубина
+// видимых точек растёт до сотен и тысяч.
+const LEVEL_STOPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20, 30, 50, 100, Infinity];
+const LO_MAX = 7;   // все точки уровня 8 — это ~800 тыс. точек, слишком тяжело
+// points of depth ≤ D in the whole simplex (for the note): 3, 7, 25, 121, …
+const LEVEL_COUNTS = [3, 7, 25, 121, 673, 3937, 23425, 140161];
+const lvl = { lo: LEVEL_STOPS.indexOf(S.minLevels), hi: LEVEL_STOPS.indexOf(S.maxLevel), drag: null, active: false, startX: 0 };
+const lvlTxt = v => v === Infinity ? '∞' : String(v);
+function syncLevelsUI(){
+  const n = LEVEL_STOPS.length - 1;
+  const pLo = lvl.lo / n * 100, pHi = lvl.hi / n * 100;
+  $('levelLo').style.left = pLo + '%';
+  $('levelHi').style.left = pHi + '%';
+  $('levelsAll').style.width = `calc(${pLo}% + var(--th) / 2)`;
+  $('levelsSome').style.left = pLo + '%';
+  $('levelsSome').style.width = (pHi - pLo) + '%';
+  const lo = S.minLevels, hi = S.maxLevel;
+  $('levelsV').textContent = `${lo} – ${lvlTxt(hi)}`;
+  const parts = [`${lo ? '0–' + lo : '0'}: все (${fmtInt(LEVEL_COUNTS[lo])})`];
+  if (hi > lo) parts.push(`${hi === lo + 1 ? hi : (lo + 1) + '–' + lvlTxt(hi)}: сколько влезет в лимит`);
+  if (hi !== Infinity) parts.push(`глубже ${hi}: ничего`);
+  $('levelsNote').textContent = parts.join(' · ');
+  for (const [id, i, v] of [['levelLo', lvl.lo, lo], ['levelHi', lvl.hi, hi]]){
+    const el = $(id);
+    el.setAttribute('aria-valuemin', 0);
+    el.setAttribute('aria-valuemax', n);
+    el.setAttribute('aria-valuenow', i);
+    el.setAttribute('aria-valuetext', lvlTxt(v));
+  }
+}
+function setLevelIdx(which, i){
+  i = Math.max(0, Math.min(LEVEL_STOPS.length - 1, i));
+  if (which === 'lo') i = Math.min(i, lvl.hi, LEVEL_STOPS.indexOf(LO_MAX));
+  else i = Math.max(i, lvl.lo);
+  if (i === lvl[which]) return;
+  lvl[which] = i;
+  S.minLevels = LEVEL_STOPS[lvl.lo];
+  S.maxLevel = LEVEL_STOPS[lvl.hi];
+  MODE_CFG[S.mode].lo = S.minLevels;
+  MODE_CFG[S.mode].hi = S.maxLevel;
+  syncLevelsUI();
+  regenerate(); draw();
+}
+function levelIdxAt(clientX){
+  const r = $('levelsRail').getBoundingClientRect();
+  const t = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  return Math.round(t * (LEVEL_STOPS.length - 1));
+}
+$('levels').addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  $('levels').setPointerCapture(e.pointerId);
+  const i = levelIdxAt(e.clientX);
+  const thumb = e.target.closest('.dual-thumb');
+  if (lvl.lo === lvl.hi){
+    // бегунки слились: левее — левый, правее — правый, прямо по ним — решит направление движения
+    lvl.drag = i < lvl.lo ? 'lo' : i > lvl.hi ? 'hi' : null;
+  } else if (thumb){
+    lvl.drag = thumb.id === 'levelLo' ? 'lo' : 'hi';
+  } else if (i > LEVEL_STOPS.indexOf(LO_MAX)){
+    lvl.drag = 'hi';                        // левый бегунок туда всё равно не дойдёт
+  } else {
+    lvl.drag = Math.abs(i - lvl.lo) <= Math.abs(i - lvl.hi) ? 'lo' : 'hi';
+  }
+  lvl.active = true;
+  lvl.startX = e.clientX;
+  if (lvl.drag){
+    $(lvl.drag === 'lo' ? 'levelLo' : 'levelHi').focus({ preventScroll: true });
+    if (!thumb) setLevelIdx(lvl.drag, i);
+  }
+});
+$('levels').addEventListener('pointermove', e => {
+  if (!lvl.active) return;
+  if (!lvl.drag){
+    const dx = e.clientX - lvl.startX;
+    if (Math.abs(dx) < 3) return;
+    lvl.drag = dx < 0 ? 'lo' : 'hi';
+    $(lvl.drag === 'lo' ? 'levelLo' : 'levelHi').focus({ preventScroll: true });
+  }
+  setLevelIdx(lvl.drag, levelIdxAt(e.clientX));
+});
+for (const t of ['pointerup', 'pointercancel']){
+  $('levels').addEventListener(t, () => { lvl.active = false; lvl.drag = null; });
+}
+for (const [id, which] of [['levelLo', 'lo'], ['levelHi', 'hi']]){
+  $(id).addEventListener('keydown', e => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -3, PageUp: 3 }[e.key];
+    if (step) setLevelIdx(which, lvl[which] + step);
+    else if (e.key === 'Home') setLevelIdx(which, 0);
+    else if (e.key === 'End') setLevelIdx(which, LEVEL_STOPS.length - 1);
+    else return;
+    e.preventDefault();
+  });
+}
+// ─── Свои настройки у каждой вкладки ────────────────────────────────────────
+// Уровни фрактала и размер точек у зума и звука разные; вкладка помнит, что на
+// ней выставили, и при переключении подставляет своё.
+const MODE_CFG = {
+  zoom:  { lo: 3, hi: Infinity, c: 333, p: 1.5 },
+  sound: { lo: 4, hi: 4,        c: 25,  p: 0.75 },
+};
+function applyModeCfg(m){
+  const c = MODE_CFG[m];
+  lvl.lo = LEVEL_STOPS.indexOf(c.lo);
+  lvl.hi = LEVEL_STOPS.indexOf(c.hi);
+  S.minLevels = c.lo;
+  S.maxLevel = c.hi;
+  S.pointConst = c.c;
+  S.pointP = c.p;
+  $('ptConst').value = c.c;
+  $('ptConstV').textContent = c.c;
+  $('ptP').value = c.p;
+  $('ptPV').textContent = c.p.toFixed(2);
+  syncLevelsUI();
+}
+$('ptTransp').addEventListener('input', e => {
+  S.pointTransp = +e.target.value / 100;
+  $('ptTranspV').textContent = e.target.value + '%';
+  draw();
+});
+$('softPts').addEventListener('change', e => {
+  S.softPts = e.target.checked;
+  draw();
+});
+$('gridLevels').addEventListener('input', e => {
+  S.gridLevels = +e.target.value;
+  $('gridLevelsV').textContent = S.gridLevels;
+  draw();
+});
+$('keepN').addEventListener('input', e => {
+  S.keepN = +e.target.value;
+  $('keepNV').textContent = S.keepN;
+  regenerate(); draw();
+});
+$('ptConst').addEventListener('input', e => {
+  S.pointConst = +e.target.value;
+  MODE_CFG[S.mode].c = S.pointConst;
+  $('ptConstV').textContent = S.pointConst;
+  draw();
+});
+$('ptP').addEventListener('input', e => {
+  S.pointP = +e.target.value;
+  MODE_CFG[S.mode].p = S.pointP;
+  $('ptPV').textContent = S.pointP.toFixed(2);
+  draw();
+});
+$('colorSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-m]');
+  if (!b) return;
+  S.colorMode = b.dataset.m;
+  document.querySelectorAll('#colorSeg button').forEach(x => x.classList.toggle('active', x === b));
+  draw();
+});
+$('palettePos').addEventListener('input', e => {
+  S.palettePos = +e.target.value / 1000;
+  $('paletteName').textContent = paletteLabel();
+  draw();
+});
+$('rot').addEventListener('input', e => {
+  S.rotation = +e.target.value / 1000;
+  $('rotV').textContent = S.rotation.toFixed(2);
+  draw();
+});
+$('modM').addEventListener('input', e => {
+  S.modM = sliderToM(+e.target.value);
+  $('modMV').textContent = S.modM.toFixed(2);
+  draw();
+});
+
+// ─── Disco (smooth random walk through palette × modM × rotation) ───────────
+const walkMom = [0, 0, 0];
+const walkAcc = [0, 0, 0];
+function gauss(){
+  return (Math.random()+Math.random()+Math.random()+Math.random()+Math.random()+Math.random()) - 3;
+}
+let discoRAF = null;
+function discoStep(){
+  const sp = 0.0005 + S.discoSpeed * 0.000145;  // 0..100 → 0.0005..0.015
+  const inertiaA = 0.96, dampingV = 0.985;
+  for (let i=0; i<3; i++){
+    walkAcc[i] = inertiaA*walkAcc[i] + (1-inertiaA)*gauss()*sp;
+    walkMom[i] = dampingV*walkMom[i] + walkAcc[i];
+  }
+  // Bias: modM tends to dwell in the right half of its range (~70% of the time).
+  // Gentle OU-style restoring force toward n ≈ 0.7 in normalized slider space.
+  walkMom[1] += 0.0006 * (0.7 - mToNorm(S.modM));
+  S.palettePos = ((S.palettePos + walkMom[0]) % 1 + 1) % 1;
+  let n = mToNorm(S.modM) + walkMom[1];
+  if (n < 0){ n = -n; walkMom[1] = -walkMom[1]; walkAcc[1] = -walkAcc[1]; }
+  if (n > 1){ n = 2 - n; walkMom[1] = -walkMom[1]; walkAcc[1] = -walkAcc[1]; }
+  S.modM = normToM(Math.max(0, Math.min(1, n)));
+  S.rotation = ((S.rotation + walkMom[2]) % 1 + 1) % 1;
+
+  $('palettePos').value = Math.round(S.palettePos * 1000);
+  $('paletteName').textContent = paletteLabel();
+  $('rot').value = Math.round(S.rotation * 1000);
+  $('rotV').textContent = S.rotation.toFixed(2);
+  $('modM').value = Math.round(mToSlider(S.modM));
+  $('modMV').textContent = S.modM.toFixed(2);
+
+  draw();
+  if (S.disco) discoRAF = requestAnimationFrame(discoStep);
+}
+$('discoSpeed').addEventListener('input', e => {
+  S.discoSpeed = +e.target.value;
+  $('discoSpeedV').textContent = S.discoSpeed;
+});
+$('disco').addEventListener('click', () => {
+  S.disco = !S.disco;
+  $('disco').classList.toggle('on', S.disco);
+  $('disco').textContent = S.disco ? 'ВЫКЛЮЧИТЬ' : 'ДИСКОТЕКА';
+  if (S.disco){
+    walkMom[0]=walkMom[1]=walkMom[2]=0;
+    walkAcc[0]=walkAcc[1]=walkAcc[2]=0;
+    discoRAF = requestAnimationFrame(discoStep);
+  } else {
+    if (discoRAF){ cancelAnimationFrame(discoRAF); discoRAF = null; }
+    draw();   // фон обратно чёрный
+  }
+});
+
+// ─── Init ───────────────────────────────────────────────────────────────────
+$('hint').innerHTML = HINTS[S.mode];
+if (TOUCH_UI) $('sensLbl').textContent = 'скорость реакции';
+
+// iPhone: звук Web Audio по умолчанию глушится беззвучным режимом (переключатель
+// сбоку). Тип сессии 'playback' — как у плеера: звук идёт и при выключенном звонке.
+// Ставим его только когда звук нужен, чтобы режим зума не останавливал музыку
+// из других приложений.
+function startAudio(){
+  try {
+    if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback';
+  } catch (e) {}
+  return Tone.context.state === 'running' ? Promise.resolve() : Tone.start();
+}
+// Мобильные браузеры включают звук только по жесту пользователя — в режиме звука
+// будим AudioContext на касании/клике/клавише (до этого Tone.start() ждёт).
+// На iPhone жестом считается отпускание пальца, а не касание.
+function unlockAudio(){
+  if (S.mode === 'sound' && typeof Tone !== 'undefined') startAudio().catch(() => {});
+}
+for (const t of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(t, unlockAudio, true);
+applyModeCfg(S.mode);
+$('paletteName').textContent = paletteLabel();
+$('modM').value = mToSlider(S.modM);
+$('modMV').textContent = S.modM.toFixed(2);
+$('maxPoints').value = maxPointsToSlider(S.maxPoints);
+$('maxPointsV').textContent = fmtInt(S.maxPoints);
+$('maxPointsWarn').hidden = S.maxPoints <= 1_000_000;
+$('softPts').checked = S.softPts;
+$('zoomSpeed').value = Math.round(S.contZoomSpeed / 0.0002);
+$('zoomSpeedV').textContent = S.contZoomSpeed.toFixed(4);
+
+// Re-layout only when the canvas really changed size / pixel density
+// (on phones 'resize' also fires when the address bar slides in and out).
+function onResize(){
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (cv.offsetWidth === S.cssW && cv.offsetHeight === S.cssH && dpr === DPR) return;
+  resizeCanvas(); regenerate(); draw();
+}
+window.addEventListener('resize', onResize);
+new ResizeObserver(onResize).observe(cv);
+resizeCanvas();
+regenerate();
+draw();
+</script>
+
+</body>
+</html>
