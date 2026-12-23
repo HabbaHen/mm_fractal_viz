@@ -295,8 +295,8 @@
         <span class="lbl">размер точек:  r = c / sum<sup>p</sup></span>
         <div class="row-h">
           <span class="lbl" style="width:32px">c =</span>
-          <input type="range" id="ptConst" min="1" max="500" step="1" value="333" />
-          <span class="val w10" id="ptConstV">333</span>
+          <input type="range" id="ptConst" min="1" max="1000" step="1" value="500" />
+          <span class="val w10" id="ptConstV">500</span>
         </div>
         <div class="row-h">
           <span class="lbl" style="width:32px">p =</span>
@@ -612,7 +612,7 @@ const S = {
   statsM: 0,               // max M reached
   maxPoints: 600000,
   keepN: 10,
-  pointConst: 333,      // размер точек и уровни у зума и звука свои — см. MODE_CFG
+  pointConst: 500,      // размер точек и уровни у зума и звука свои — см. MODE_CFG
   pointP: 1.5,
   colorMode: 'mix',
   modM: 1.0,
@@ -1508,7 +1508,7 @@ for (const [id, which] of [['levelLo', 'lo'], ['levelHi', 'hi']]){
 // Уровни фрактала и размер точек у зума и звука разные; вкладка помнит, что на
 // ней выставили, и при переключении подставляет своё.
 const MODE_CFG = {
-  zoom:  { lo: 3, hi: Infinity, c: 333, p: 1.5 },
+  zoom:  { lo: 3, hi: Infinity, c: 500, p: 1.5 },
   sound: { lo: 4, hi: 4,        c: 25,  p: 0.75 },
 };
 function applyModeCfg(m){
