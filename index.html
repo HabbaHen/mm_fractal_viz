@@ -136,7 +136,7 @@
   .status { color: var(--muted); font-family: ui-monospace, monospace; font-size: 10.5px; line-height: 1.5; }
   .hidden { display: none !important; }
   .group { display: flex; flex-direction: column; gap: 14px; transition: opacity .15s; }
-  .group.dim { opacity: 0.35; }
+  .group.dim, .row.dim { opacity: 0.35; }
   .grp-title { color: var(--dim); font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; }
   .mode-seg button { padding: 7px 0; font-size: 13px; }
   /* скрытый раздел «ещё параметры» */
@@ -335,8 +335,8 @@
       <div class="row">
         <span class="lbl">скорость дискотеки</span>
         <div class="row-h">
-          <input type="range" id="discoSpeed" min="0" max="100" step="1" value="80" />
-          <span class="val w6" id="discoSpeedV">80</span>
+          <input type="range" id="discoSpeed" min="0" max="100" step="1" value="5" />
+          <span class="val w6" id="discoSpeedV">5</span>
         </div>
       </div>
 
@@ -404,6 +404,14 @@
               <div class="seg" id="colorSeg">
                 <button data-m="level">глубина</button>
                 <button data-m="summod" class="active">log mod</button>
+                <button data-m="mix">смесь</button>
+              </div>
+            </div>
+            <div class="row dim" id="mixRow">
+              <span class="lbl">смесь: w · log mod + (1 − w) · глубина</span>
+              <div class="row-h">
+                <input type="range" id="mixW" min="0" max="1000" step="1" value="500" />
+                <span class="val w10" id="mixWV">0.50</span>
               </div>
             </div>
           </div>
@@ -614,7 +622,8 @@ const S = {
   clickZoomFactor: 0.5,
   contZoomSpeed: 0.016,
   disco: false,
-  discoSpeed: 80,        // slider 0..100 → sp 0.0005..0.015; default sits high
+  discoSpeed: 5,         // slider 0..100 → sp 0.0005..0.015; по умолчанию медленно
+  mixW: 0.5,             // раскраска «смесь»: t = w·(log mod) + (1 − w)·(глубина); в дискотеке гуляет
 
   // ─ режим: 'zoom' (клик/непрерывный зум) или 'sound' (наведение → звук) ─
   mode: 'zoom',
@@ -1042,7 +1051,8 @@ function draw(){
     if (d > maxDepth) maxDepth = d;
   }
 
-  const summod = S.colorMode === 'summod';
+  // вес log mod в раскраске: 1 — log mod, 0 — глубина, «смесь» — S.mixW
+  const wLog = S.colorMode === 'summod' ? 1 : S.colorMode === 'mix' ? S.mixW : 0;
 
   if (!S.screenXY || S.screenXY.length < 2 * S.points.length){
     S.screenXY = new Float32Array(2 * S.points.length);
@@ -1062,7 +1072,9 @@ function draw(){
     const safe = Math.max(1e-6, sum);
     const r = Math.max(0.3, (S.pointConst / Math.pow(safe, S.pointP)) * sizeScale);
 
-    const t = summod ? logModT(sum) : depth / maxDepth;
+    const t = wLog === 1 ? logModT(sum)
+            : wLog === 0 ? depth / maxDepth
+            : wLog * logModT(sum) + (1 - wLog) * (depth / maxDepth);
 
     if (soft){
       // t = 1 (самый глубокий уровень) ≡ t = 0 после вращения палитры — как в paletteColor
@@ -1549,6 +1561,12 @@ $('colorSeg').addEventListener('click', e => {
   if (!b) return;
   S.colorMode = b.dataset.m;
   document.querySelectorAll('#colorSeg button').forEach(x => x.classList.toggle('active', x === b));
+  $('mixRow').classList.toggle('dim', S.colorMode !== 'mix');
+  draw();
+});
+$('mixW').addEventListener('input', e => {
+  S.mixW = +e.target.value / 1000;
+  $('mixWV').textContent = S.mixW.toFixed(2);
   draw();
 });
 $('palettePos').addEventListener('input', e => {
@@ -1567,9 +1585,11 @@ $('modM').addEventListener('input', e => {
   draw();
 });
 
-// ─── Disco (smooth random walk through palette × modM × rotation) ───────────
-const walkMom = [0, 0, 0];
-const walkAcc = [0, 0, 0];
+// ─── Disco (smooth random walk through palette × modM × rotation × mixW) ────
+// 4 измерения: [0] палитра, [1] модуль m, [2] вращение, [3] вес смеси w
+// (w гуляет всегда, но на картинку влияет только в раскраске «смесь»).
+const walkMom = [0, 0, 0, 0];
+const walkAcc = [0, 0, 0, 0];
 function gauss(){
   return (Math.random()+Math.random()+Math.random()+Math.random()+Math.random()+Math.random()) - 3;
 }
@@ -1577,7 +1597,7 @@ let discoRAF = null;
 function discoStep(){
   const sp = 0.0005 + S.discoSpeed * 0.000145;  // 0..100 → 0.0005..0.015
   const inertiaA = 0.96, dampingV = 0.985;
-  for (let i=0; i<3; i++){
+  for (let i=0; i<4; i++){
     walkAcc[i] = inertiaA*walkAcc[i] + (1-inertiaA)*gauss()*sp;
     walkMom[i] = dampingV*walkMom[i] + walkAcc[i];
   }
@@ -1590,6 +1610,11 @@ function discoStep(){
   if (n > 1){ n = 2 - n; walkMom[1] = -walkMom[1]; walkAcc[1] = -walkAcc[1]; }
   S.modM = normToM(Math.max(0, Math.min(1, n)));
   S.rotation = ((S.rotation + walkMom[2]) % 1 + 1) % 1;
+  // w ∈ [0, 1]: отражение от краёв, как у m
+  let w = S.mixW + walkMom[3];
+  if (w < 0){ w = -w; walkMom[3] = -walkMom[3]; walkAcc[3] = -walkAcc[3]; }
+  if (w > 1){ w = 2 - w; walkMom[3] = -walkMom[3]; walkAcc[3] = -walkAcc[3]; }
+  S.mixW = Math.max(0, Math.min(1, w));
 
   $('palettePos').value = Math.round(S.palettePos * 1000);
   $('paletteName').textContent = paletteLabel();
@@ -1597,6 +1622,8 @@ function discoStep(){
   $('rotV').textContent = S.rotation.toFixed(2);
   $('modM').value = Math.round(mToSlider(S.modM));
   $('modMV').textContent = S.modM.toFixed(2);
+  $('mixW').value = Math.round(S.mixW * 1000);
+  $('mixWV').textContent = S.mixW.toFixed(2);
 
   draw();
   if (S.disco) discoRAF = requestAnimationFrame(discoStep);
@@ -1610,8 +1637,8 @@ $('disco').addEventListener('click', () => {
   $('disco').classList.toggle('on', S.disco);
   $('disco').textContent = S.disco ? 'ВЫКЛЮЧИТЬ' : 'ДИСКОТЕКА';
   if (S.disco){
-    walkMom[0]=walkMom[1]=walkMom[2]=0;
-    walkAcc[0]=walkAcc[1]=walkAcc[2]=0;
+    walkMom.fill(0);
+    walkAcc.fill(0);
     discoRAF = requestAnimationFrame(discoStep);
   } else {
     if (discoRAF){ cancelAnimationFrame(discoRAF); discoRAF = null; }
