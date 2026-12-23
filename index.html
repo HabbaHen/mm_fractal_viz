@@ -335,8 +335,8 @@
       <div class="row">
         <span class="lbl">скорость дискотеки</span>
         <div class="row-h">
-          <input type="range" id="discoSpeed" min="0" max="100" step="1" value="5" />
-          <span class="val w6" id="discoSpeedV">5</span>
+          <input type="range" id="discoSpeed" min="0" max="100" step="1" value="10" />
+          <span class="val w6" id="discoSpeedV">10</span>
         </div>
       </div>
 
@@ -403,11 +403,11 @@
               <span class="lbl">раскраска</span>
               <div class="seg" id="colorSeg">
                 <button data-m="level">глубина</button>
-                <button data-m="mix">смесь</button>
-                <button data-m="summod" class="active">log mod</button>
+                <button data-m="mix" class="active">смесь</button>
+                <button data-m="summod">log mod</button>
               </div>
             </div>
-            <div class="row dim" id="mixRow">
+            <div class="row" id="mixRow">
               <span class="lbl">смесь: w · log mod + (1 − w) · глубина</span>
               <div class="row-h">
                 <input type="range" id="mixW" min="0" max="1000" step="1" value="500" />
@@ -614,7 +614,7 @@ const S = {
   keepN: 10,
   pointConst: 333,      // размер точек и уровни у зума и звука свои — см. MODE_CFG
   pointP: 1.5,
-  colorMode: 'summod',
+  colorMode: 'mix',
   modM: 1.0,
   palettePos: 0.5,
   rotation: 0,
@@ -622,7 +622,7 @@ const S = {
   clickZoomFactor: 0.5,
   contZoomSpeed: 0.016,
   disco: false,
-  discoSpeed: 5,         // slider 0..100 → sp 0.0005..0.015; по умолчанию медленно
+  discoSpeed: 10,        // ползунок 0..100, см. discoSp(); 10 = прежняя «1»
   mixW: 0.5,             // раскраска «смесь»: t = w·(log mod) + (1 − w)·(глубина); в дискотеке гуляет
 
   // ─ режим: 'zoom' (клик/непрерывный зум) или 'sound' (наведение → звук) ─
@@ -1593,9 +1593,14 @@ const walkAcc = [0, 0, 0, 0];
 function gauss(){
   return (Math.random()+Math.random()+Math.random()+Math.random()+Math.random()+Math.random()) - 3;
 }
+// Шкала скорости сдвинута вниз: 10 = прежняя «1» (sp = 0.000645), 100 = прежний
+// максимум (sp = 0.015), между ними степень — внизу больше разрешения, 0 = стоп.
+const DISCO_SP10 = 0.000645, DISCO_SP100 = 0.015;
+const DISCO_GAMMA = Math.log(DISCO_SP100 / DISCO_SP10) / Math.log(10);   // ≈ 1.37
+function discoSp(s){ return DISCO_SP10 * Math.pow(s / 10, DISCO_GAMMA); }
 let discoRAF = null;
 function discoStep(){
-  const sp = 0.0005 + S.discoSpeed * 0.000145;  // 0..100 → 0.0005..0.015
+  const sp = discoSp(S.discoSpeed);
   const inertiaA = 0.96, dampingV = 0.985;
   for (let i=0; i<4; i++){
     walkAcc[i] = inertiaA*walkAcc[i] + (1-inertiaA)*gauss()*sp;
